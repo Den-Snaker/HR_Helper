@@ -141,7 +141,7 @@ async function saveSettings() {
 }
 
 async function clearCache() {
-    if (!confirm('Очистить кэш просмотренных резюме? Счётчики будут сброшены.')) {
+    if (!confirm('Очистить кэш просмотренных резюме? Счётчики за день не изменятся.')) {
         return;
     }
     
@@ -154,8 +154,6 @@ async function clearCache() {
             const data = await response.json();
             showSuccess(`Кэш очищен. Удалено ${data.cleared} записей`);
             
-            document.getElementById('viewsToday').textContent = '0';
-            document.getElementById('contactsOpened').textContent = '0';
             document.getElementById('cachedResumes').textContent = '0';
         }
     } catch (error) {
@@ -166,12 +164,18 @@ async function clearCache() {
 
 function showError(message) {
     const msgDiv = document.getElementById('messages');
-    msgDiv.innerHTML = `<div class="error-message">${message}</div>`;
+    const row = document.createElement('div');
+    row.className = 'error-message';
+    row.textContent = message;
+    msgDiv.replaceChildren(row);
 }
 
 function showSuccess(message) {
     const msgDiv = document.getElementById('messages');
-    msgDiv.innerHTML = `<div class="success-message">${message}</div>`;
+    const row = document.createElement('div');
+    row.className = 'success-message';
+    row.textContent = message;
+    msgDiv.replaceChildren(row);
 }
 
 document.addEventListener('DOMContentLoaded', init);

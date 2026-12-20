@@ -1,7 +1,12 @@
 node_modules/
 .env
+.env.*
+!.env.example
 .tokens.json
+/src/data/
 *.log
 .DS_Store
 deploy_key
 deploy_key.pub
+
+/.openclaw/tmp/node-compile-cache/

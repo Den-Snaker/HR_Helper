@@ -46,16 +46,19 @@
                     </div>
                     <div class="form-group">
                         <label for="aiModel">Модель</label>
-                        <select id="aiModel">
-                            <option value="">Выберите модель</option>
-                        </select>
+                        <input type="text" id="aiModel" list="aiModels" maxlength="256" placeholder="ID модели">
+                        <datalist id="aiModels"></datalist>
                     </div>
                 </div>
                 
                 <div class="form-group">
                     <label for="aiApiKey">API ключ</label>
-                    <input type="password" id="aiApiKey" placeholder="Введите API ключ">
-                    <small style="color: var(--text-secondary);">Ключ хранится локально и не передается третьим лицам</small>
+                    <input type="password" id="aiApiKey" maxlength="4096" autocomplete="off" placeholder="Введите ключ выбранного провайдера">
+                    <label class="checkbox-group">
+                        <input type="checkbox" id="clearAiApiKey">
+                        <span>Удалить сохранённый ключ при сохранении</span>
+                    </label>
+                    <small style="color: var(--text-secondary);">Ключ хранится на сервере в настройках и передаётся только выбранному провайдеру. Сами требования и рабочие сведения из резюме уходят провайдеру при анализе.</small>
                 </div>
                 
                 <div class="form-group">
@@ -78,9 +81,9 @@
                     <div id="requirementsEditor">
                         <div style="margin-bottom: 12px;">
                             <button type="button" class="btn" onclick="showFileUpload()">📁 Загрузить из файла</button>
-                            <small style="color: var(--text-secondary); margin-left: 8px;">.docx, .xlsx, .pdf, .txt</small>
+                            <small style="color: var(--text-secondary); margin-left: 8px;">.txt (UTF-8)</small>
                         </div>
-                        <input type="file" id="requirementsFile" accept=".docx,.xlsx,.pdf,.txt" style="display: none;" onchange="handleFileUpload(event)">
+                        <input type="file" id="requirementsFile" accept=".txt,text/plain" style="display: none;" onchange="handleFileUpload(event)">
                         <textarea id="aiRequirements" rows="6" placeholder="Введите требования к кандидату или загрузите из файла"></textarea>
                     </div>
                 </div>
@@ -89,13 +92,13 @@
                     <button type="button" class="btn btn-primary" onclick="saveSettings()">💾 Сохранить настройки</button>
                     <button type="button" class="btn" onclick="testConnection()" style="margin-left: 8px;">🔍 Тест подключения</button>
                 </div>
-                <div id="testResult" style="margin-top: 16px;"></div>
+                <div id="connectionResult" role="status" style="margin-top: 16px;"></div>
             </div>
         </div>
         
         <div class="form-card" style="margin-top: 20px;">
             <h2>Тест AI анализа</h2>
-            <p style="color: var(--text-secondary); margin-bottom: 16px;">Введите ID резюме для тестового анализа</p>
+            <p style="color: var(--text-secondary); margin-bottom: 16px;">Введите ID резюме. Для анализа используются сохранённые настройки и доступ к резюме в HH.ru.</p>
             
             <div class="form-row">
                 <div class="form-group">
@@ -106,256 +109,175 @@
                 </div>
             </div>
             
-            <div id="testResult" style="margin-top: 16px;"></div>
+            <div id="analysisResult" role="status" style="margin-top: 16px;"></div>
         </div>
     </div>
 
     <script src="/js/app.js"></script>
     <script>
-        async function init() {
+        let savedProvider = null;
+        let hasSavedKey = false;
+
+        async function initAISettings() {
             initTheme();
-            await loadProviders();
-            await loadSettings();
-        }
-        
-        async function loadProviders() {
             try {
-                const response = await fetch('/api/ai/providers');
-                if (response.ok) {
-                    const providers = await response.json();
-                    const select = document.getElementById('aiProvider');
-                    
-                    providers.forEach(p => {
-                        const option = document.createElement('option');
-                        option.value = p.id;
-                        option.textContent = p.name;
-                        option.dataset.models = JSON.stringify(p.models);
-                        select.appendChild(option);
-                    });
-                }
+                const [providers, settings] = await Promise.all([
+                    requestJson('/api/ai/providers'),
+                    requestJson('/api/ai/settings')
+                ]);
+                const providerSelect = document.getElementById('aiProvider');
+                providers.forEach(provider => {
+                    const option = new Option(provider.name, provider.id);
+                    option.dataset.models = JSON.stringify(provider.models);
+                    providerSelect.add(option);
+                });
+                providerSelect.value = settings.provider || '';
+                document.getElementById('aiEnabled').checked = settings.enabled === true;
+                document.getElementById('aiModel').value = settings.model || '';
+                document.getElementById('aiMaxResumes').value = settings.maxResumes;
+                document.getElementById('aiPrompt').value = settings.prompt || '';
+                document.getElementById('aiRequirements').value = settings.requirements || '';
+                applySavedKeyStatus(settings);
+                onProviderChange(false);
+                toggleAI();
             } catch (error) {
-                showError('Ошибка загрузки провайдеров: ' + error.message);
+                showAIMessage('errors', error.message, true);
             }
         }
-        
-        async function loadSettings() {
-            try {
-                const response = await fetch('/api/ai/settings');
-                if (response.ok) {
-                    const settings = await response.json();
-                    document.getElementById('aiEnabled').checked = settings.enabled || false;
-                    document.getElementById('aiProvider').value = settings.provider || '';
-                    document.getElementById('aiApiKey').value = settings.apiKey || '';
-                    document.getElementById('aiModel').value = settings.model || '';
-                    document.getElementById('aiMaxResumes').value = settings.maxResumes || 20;
-                    document.getElementById('aiPrompt').value = settings.prompt || '';
-                    document.getElementById('aiRequirements').value = settings.requirements || '';
-                    
-                    toggleAI();
-                    onProviderChange();
-                }
-            } catch (error) {
-                showError('Ошибка загрузки настроек: ' + error.message);
-            }
+
+        function applySavedKeyStatus(settings) {
+            savedProvider = settings.provider;
+            hasSavedKey = settings.hasApiKey;
+            document.getElementById('aiApiKey').value = '';
+            document.getElementById('clearAiApiKey').checked = false;
+            updateKeyHint();
         }
-        
-        async function loadDefaultPrompt() {
-            try {
-                const response = await fetch('/api/ai/default-prompt');
-                if (response.ok) {
-                    const data = await response.json();
-                    document.getElementById('aiPrompt').value = data.prompt;
-                }
-            } catch (error) {
-                showError('Ошибка загрузки промпта: ' + error.message);
-            }
+
+        function updateKeyHint() {
+            const unchanged = document.getElementById('aiProvider').value === savedProvider;
+            document.getElementById('aiApiKey').placeholder = unchanged && hasSavedKey
+                ? 'Ключ сохранён — оставьте поле пустым, чтобы не менять'
+                : 'Введите ключ выбранного провайдера';
         }
-        
+
         function toggleAI() {
             const enabled = document.getElementById('aiEnabled').checked;
-            const content = document.getElementById('aiSettingsContent');
-            const disabled = document.getElementById('aiSettingsDisabled');
-            
-            if (enabled) {
-                content.style.display = 'block';
-                disabled.style.display = 'none';
-            } else {
-                content.style.display = 'none';
-                disabled.style.display = 'block';
-            }
+            document.getElementById('aiSettingsContent').style.display = enabled ? 'block' : 'none';
+            document.getElementById('aiSettingsDisabled').style.display = enabled ? 'none' : 'block';
         }
-        
-        function onProviderChange() {
-            const provider = document.getElementById('aiProvider');
-            const model = document.getElementById('aiModel');
-            const selectedOption = provider.options[provider.selectedIndex];
-            
-            model.innerHTML = '<option value="">Выберите модель</option>';
-            
-            if (selectedOption && selectedOption.dataset.models) {
-                const models = JSON.parse(selectedOption.dataset.models);
-                models.forEach(m => {
-                    const option = document.createElement('option');
-                    option.value = m;
-                    option.textContent = m;
-                    model.appendChild(option);
-                });
+
+        function onProviderChange(reset = true) {
+            const select = document.getElementById('aiProvider');
+            const selected = select.options[select.selectedIndex];
+            const models = selected?.dataset.models ? JSON.parse(selected.dataset.models) : [];
+            document.getElementById('aiModels').replaceChildren(...models.map(model => new Option(model)));
+            if (reset) {
+                document.getElementById('aiModel').value = '';
+                document.getElementById('aiApiKey').value = '';
+                document.getElementById('clearAiApiKey').checked = false;
             }
+            updateKeyHint();
         }
-        
-        async function saveSettings(silent = false) {
+
+        function readSettings() {
+            return {
+                enabled: document.getElementById('aiEnabled').checked,
+                provider: document.getElementById('aiProvider').value,
+                apiKey: document.getElementById('aiApiKey').value,
+                clearApiKey: document.getElementById('clearAiApiKey').checked,
+                model: document.getElementById('aiModel').value,
+                maxResumes: Number(document.getElementById('aiMaxResumes').value),
+                prompt: document.getElementById('aiPrompt').value,
+                requirements: document.getElementById('aiRequirements').value
+            };
+        }
+
+        async function jsonFrom(response) {
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error === 'Authorization required'
+                ? 'Сначала войдите через HH.ru на странице поиска.' : data.error || `Ошибка HTTP ${response.status}`);
+            return data;
+        }
+
+        async function requestJson(path, body) {
+            const options = body === undefined ? undefined : {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            };
+            return jsonFrom(await fetch(path, options));
+        }
+
+        async function saveSettings() {
             try {
-                const settings = {
-                    enabled: document.getElementById('aiEnabled').checked,
-                    provider: document.getElementById('aiProvider').value,
-                    apiKey: document.getElementById('aiApiKey').value,
-                    model: document.getElementById('aiModel').value,
-                    maxResumes: parseInt(document.getElementById('aiMaxResumes').value) || 20,
-                    prompt: document.getElementById('aiPrompt').value,
-                    requirements: document.getElementById('aiRequirements').value
-                };
-                
-                const response = await fetch('/api/ai/settings', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(settings)
-                });
-                
-                if (response.ok) {
-                    if (!silent) showSuccess('Настройки сохранены');
-                    return true;
-                } else {
-                    const error = await response.json();
-                    showError(error.error || 'Ошибка сохранения');
-                }
+                const { aiSettings } = await requestJson('/api/ai/settings', readSettings());
+                applySavedKeyStatus(aiSettings);
+                showAIMessage('errors', 'Настройки сохранены');
             } catch (error) {
-                showError('Ошибка: ' + error.message);
+                showAIMessage('errors', error.message, true);
             }
         }
-        
+
         async function testConnection() {
-            const provider = document.getElementById('aiProvider').value;
-            const apiKey = document.getElementById('aiApiKey').value;
-            const model = document.getElementById('aiModel').value;
-            
-            if (!provider || !apiKey || !model) {
-                showError('Заполните провайдера, API ключ и модель');
-                return;
-            }
-            
-            const resultDiv = document.getElementById('testResult');
-            resultDiv.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-            
+            document.getElementById('connectionResult').textContent = 'Проверка…';
             try {
-                // Сначала сохраняем настройки
-                await saveSettings(true);
-                
-                // Затем тестируем подключение
-                const response = await fetch('/api/ai/test-connection', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
-                });
-                
-                const data = await response.json();
-                
-                if (response.ok && data.success) {
-                    resultDiv.innerHTML = `<div class="success-message">
-                        <h4>✅ Подключение успешно!</h4>
-                        <p>Провайдер: ${provider}</p>
-                        <p>Модель: ${model}</p>
-                        ${data.response ? `<p style="font-size: 12px; color: var(--text-secondary);">Ответ: ${data.response.substring(0, 200)}${data.response.length > 200 ? '...' : ''}</p>` : ''}
-                    </div>`;
-                } else {
-                    resultDiv.innerHTML = `<div class="error-message">
-                        <h4>❌ Ошибка подключения</h4>
-                        <p>${data.error || 'Неизвестная ошибка'}</p>
-                        ${data.details ? `<p style="font-size: 12px;">Детали: ${data.details}</p>` : ''}
-                    </div>`;
-                }
+                const { enabled, provider, apiKey, clearApiKey, model } = readSettings();
+                await requestJson('/api/ai/test-connection', { enabled, provider, apiKey, clearApiKey, model });
+                showAIMessage('connectionResult', 'Провайдер вернул текстовый ответ. Настройки не изменены.');
             } catch (error) {
-                resultDiv.innerHTML = `<div class="error-message">
-                    <h4>❌ Ошибка</h4>
-                    <p>${error.message}</p>
-                </div>`;
+                showAIMessage('connectionResult', error.message, true);
             }
         }
-        
+
         async function testAnalyze() {
-            const resumeId = document.getElementById('testResumeId').value.trim();
-            if (!resumeId) {
-                showError('Введите ID резюме');
-                return;
-            }
-            
-            const resultDiv = document.getElementById('testResult');
-            resultDiv.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-            
+            const id = document.getElementById('testResumeId').value.trim();
+            if (!id) return showAIMessage('analysisResult', 'Введите ID резюме', true);
+            document.getElementById('analysisResult').textContent = 'Анализ…';
             try {
-                const response = await fetch(`/api/ai/analyze-resume/${resumeId}`, {
-                    method: 'POST'
-                });
-                
-                if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.error || 'Ошибка анализа');
-                }
-                
-                const data = await response.json();
-                
-                resultDiv.innerHTML = `
-                    <div class="success-message">
-                        <h3>Анализ завершен</h3>
-                        <p><strong>Резюме:</strong> ${data.resume?.title || 'Без названия'}</p>
-                        <p><strong>Кандидат:</strong> ${data.resume?.name || 'Неизвестно'}</p>
-                        <p><strong>Балл соответствия:</strong> ${data.analysis.score}/100</p>
-                    </div>
-                    <pre style="background: var(--bg-tertiary); padding: 16px; border-radius: 8px; overflow-x: auto; margin-top: 16px;">${JSON.stringify(data.analysis, null, 2)}</pre>
-                `;
+                const response = await fetchWithResumeAccess(`/api/ai/analyze-resume/${encodeURIComponent(id)}`);
+                const { analysis } = await jsonFrom(response);
+                showAIMessage('analysisResult', `Оценка: ${analysis.score}/100. ${analysis.recommendation}`);
             } catch (error) {
-                resultDiv.innerHTML = `<div class="error-message">Ошибка: ${error.message}</div>`;
+                showAIMessage('analysisResult', error.message, true);
             }
         }
-        
-        function resetPromptToDefault() {
-            loadDefaultPrompt();
+
+        async function resetPromptToDefault() {
+            try {
+                const { prompt } = await requestJson('/api/ai/default-prompt');
+                document.getElementById('aiPrompt').value = prompt;
+            } catch (error) {
+                showAIMessage('errors', error.message, true);
+            }
         }
-        
+
         function showFileUpload() {
             document.getElementById('requirementsFile').click();
         }
-        
+
         async function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
-            
-            const formData = new FormData();
-            formData.append('file', file);
-            
             try {
-                // For now, just read as text - file parsing will be added
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                    document.getElementById('aiRequirements').value = e.target.result;
-                };
-                reader.readAsText(file);
+                if (!file.name.toLowerCase().endsWith('.txt') || file.size > 90_000) {
+                    throw new Error('Выберите текстовый файл .txt размером до 90 КБ.');
+                }
+                const text = await file.text();
+                if (text.length > 30_000) throw new Error('Требования не должны превышать 30 000 знаков.');
+                document.getElementById('aiRequirements').value = text;
             } catch (error) {
-                showError('Ошибка загрузки файла: ' + error.message);
+                showAIMessage('errors', error.message, true);
             }
         }
-        
-        function showError(message) {
-            const div = document.getElementById('errors');
-            div.innerHTML = `<div class="error-message">${message}</div>`;
-            setTimeout(() => div.innerHTML = '', 5000);
+
+        function showAIMessage(id, message, error = false) {
+            const row = document.createElement('div');
+            row.className = error ? 'error-message' : 'success-message';
+            row.textContent = message;
+            document.getElementById(id).replaceChildren(row);
         }
-        
-        function showSuccess(message) {
-            const div = document.getElementById('errors');
-            div.innerHTML = `<div class="success-message">${message}</div>`;
-            setTimeout(() => div.innerHTML = '', 3000);
-        }
-        
-        document.addEventListener('DOMContentLoaded', init);
+
+        document.addEventListener('DOMContentLoaded', initAISettings);
     </script>
 </body>
 </html>

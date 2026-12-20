@@ -14,63 +14,49 @@ echo "Server IP: $SERVER_IP"
 echo "Domain: $DOMAIN"
 echo ""
 
-# Update system
-echo "[1/8] Updating system..."
-apt update && apt upgrade -y
-
-# Install Node.js 20
-echo "[2/8] Installing Node.js 20..."
-if ! command -v node &> /dev/null; then
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-    apt install -y nodejs
+# Require operator-provisioned configuration and runtime before touching the host.
+if [ ! -f "$APP_DIR/package.json" ] || [ ! -f "$APP_DIR/.env" ]; then
+    echo "Provision the checkout and a private .env under $APP_DIR before running this legacy installer." >&2
+    exit 1
+fi
+if ! command -v node > /dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 22 ? 1 : 0)'; then
+    echo "Install a supported Node.js (24 LTS recommended) before running this legacy installer." >&2
+    exit 1
 fi
 node --version
 npm --version
 
+# Update system
+echo "[1/6] Updating system..."
+apt update && apt upgrade -y
+
 # Install PM2
-echo "[3/8] Installing PM2..."
+echo "[2/6] Installing PM2..."
 npm install -g pm2
 pm2 startup systemd -u root --hp /root
 
 # Install Nginx
-echo "[4/8] Installing Nginx..."
+echo "[3/6] Installing Nginx..."
 apt install -y nginx
 
 # Install Certbot for SSL
-echo "[5/8] Installing Certbot..."
+echo "[4/6] Installing Certbot..."
 apt install -y certbot python3-certbot-nginx
 
 # Configure firewall
-echo "[6/8] Configuring firewall..."
+echo "[5/6] Configuring firewall..."
 ufw allow 22/tcp   # SSH
 ufw allow 80/tcp    # HTTP
 ufw allow 443/tcp   # HTTPS
 ufw --force enable
 
-# Create app directory
-echo "[7/8] Creating application directory..."
-mkdir -p $APP_DIR
-cd $APP_DIR
-
-# Clone repository if not exists
-if [ ! -f "package.json" ]; then
-    echo "Cloning repository..."
-    git clone https://github.com/Den-Snaker/HR_Helper.git .
-fi
+# Use the operator-provisioned checkout.
+echo "[6/6] Preparing application..."
+cd "$APP_DIR"
 
 # Install dependencies
 echo "Installing dependencies..."
-npm ci --production
-
-# Create .env file for production
-echo "[8/8] Creating environment file..."
-cat > .env << 'EOF'
-HH_CLIENT_ID=HM6IQ1ID72NVQLBSA421O3L75FAKQN
-HH_CLIENT_SECRET=GG4MR4A5BEL6CN093NN94EIF8VQKLQQ7MTGA001O
-REDIRECT_URI=https://hr.ctpco.ru/auth/callback
-PORT=5001
-SESSION_SECRET=hr-helper-production-secret-key-2024-secure
-EOF
+npm ci --omit=dev --ignore-scripts
 
 # Configure Nginx
 echo "Configuring Nginx..."
@@ -107,7 +93,7 @@ systemctl restart nginx
 
 # Start application with PM2
 echo "Starting application..."
-cd $APP_DIR
+cd "$APP_DIR"
 pm2 delete hr-helper 2>/dev/null || true
 pm2 start src/server.js --name hr-helper
 pm2 save
