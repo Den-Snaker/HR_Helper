@@ -1,9 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const config = require('../config');
 
 class SettingsManager {
   constructor() {
-    this.dataDir = path.join(__dirname, '..', 'data');
+    this.dataDir = config.DATA_DIR;
     this.settingsDir = path.join(this.dataDir, 'settings');
     this.cacheDir = path.join(this.dataDir, 'cache');
     
@@ -11,24 +12,9 @@ class SettingsManager {
   }
 
   ensureDirectories() {
-    if (!fs.existsSync(this.settingsDir)) {
-      fs.mkdirSync(this.settingsDir, { recursive: true });
-    }
-    if (!fs.existsSync(this.cacheDir)) {
-      fs.mkdirSync(this.cacheDir, { recursive: true });
-    }
-  }
-
-  getUserIdFromTokens(tokens) {
-    if (!tokens || !tokens.access_token) return null;
-    try {
-      const payload = tokens.access_token.split('.')[1];
-      if (payload) {
-        const decoded = JSON.parse(Buffer.from(payload, 'base64').toString());
-        return decoded.user_id || decoded.sub || 'default';
-      }
-    } catch (e) {}
-    return 'default';
+    fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(this.settingsDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(this.cacheDir, { recursive: true, mode: 0o700 });
   }
 
   getSettingsPath(userId) {
@@ -67,7 +53,7 @@ class SettingsManager {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
         return this.checkAndResetLimits(userId, data);
       } catch (e) {
-        console.error('Error reading settings:', e);
+        console.error('Unable to read settings');
       }
     }
     
@@ -80,7 +66,7 @@ class SettingsManager {
       ...settings,
       updatedAt: new Date().toISOString()
     };
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
+    fs.writeFileSync(file, JSON.stringify(data, null, 2), { mode: 0o600 });
     return data;
   }
 
@@ -108,37 +94,6 @@ class SettingsManager {
     }
     
     return this.saveUserSettings(userId, settings);
-  }
-
-  canOpenContacts(userId) {
-    const settings = this.checkAndResetLimits(userId);
-    
-    if (settings.accessMode === 'search-only') {
-      return { allowed: false, reason: 'search-only' };
-    }
-    
-    if (settings.accessMode === 'unlimited') {
-      return { allowed: true, remaining: -1 };
-    }
-    
-    if (settings.accessMode === 'warning') {
-      return { allowed: true, needsConfirmation: true, remaining: -1 };
-    }
-    
-    if (settings.accessMode === 'limit') {
-      const remaining = settings.dailyContactLimit - settings.contactUsageToday;
-      if (remaining <= 0) {
-        return { 
-          allowed: false, 
-          reason: 'limit-exceeded',
-          limit: settings.dailyContactLimit,
-          used: settings.contactUsageToday
-        };
-      }
-      return { allowed: true, remaining };
-    }
-    
-    return { allowed: false, reason: 'unknown' };
   }
 
   incrementContactUsage(userId) {
@@ -181,7 +136,7 @@ class SettingsManager {
         
         fs.unlinkSync(file);
       } catch (e) {
-        console.error('Cache read error:', e);
+        console.error('Unable to read resume cache');
       }
     }
     
@@ -198,10 +153,10 @@ class SettingsManager {
     };
     
     try {
-      fs.writeFileSync(file, JSON.stringify(cacheData, null, 2));
+      fs.writeFileSync(file, JSON.stringify(cacheData, null, 2), { mode: 0o600 });
       return true;
     } catch (e) {
-      console.error('Cache write error:', e);
+      console.error('Unable to write resume cache');
       return false;
     }
   }
@@ -236,18 +191,12 @@ class SettingsManager {
     const files = fs.readdirSync(this.cacheDir)
       .filter(f => f.startsWith(`${userId}_`));
     
-    files.forEach(f => {
-      try {
-        fs.unlinkSync(path.join(this.cacheDir, f));
-      } catch (e) {}
-    });
-    
-    const settings = this.getUserSettings(userId);
-    settings.viewCountToday = 0;
-    settings.contactUsageToday = 0;
-    this.saveUserSettings(userId, settings);
-    
-    return { cleared: files.length };
+    let cleared = 0;
+    for (const file of files) {
+      fs.unlinkSync(path.join(this.cacheDir, file));
+      cleared++;
+    }
+    return { cleared };
   }
 
   getAISettings(userId) {
@@ -257,18 +206,9 @@ class SettingsManager {
 
   updateAISettings(userId, aiSettings) {
     const settings = this.getUserSettings(userId);
-    
-    settings.aiSettings = {
-      enabled: aiSettings.enabled !== undefined ? aiSettings.enabled : settings.aiSettings?.enabled || false,
-      provider: aiSettings.provider || settings.aiSettings?.provider || null,
-      apiKey: aiSettings.apiKey !== undefined ? aiSettings.apiKey : settings.aiSettings?.apiKey || null,
-      model: aiSettings.model || settings.aiSettings?.model || null,
-      prompt: aiSettings.prompt !== undefined ? aiSettings.prompt : settings.aiSettings?.prompt || null,
-      maxResumes: parseInt(aiSettings.maxResumes) || 20,
-      requirements: aiSettings.requirements !== undefined ? aiSettings.requirements : settings.aiSettings?.requirements || null
-    };
-    
-    return this.saveUserSettings(userId, settings);
+    settings.aiSettings = aiSettings;
+    this.saveUserSettings(userId, settings);
+    return aiSettings;
   }
 
   // Templates management

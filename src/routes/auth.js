@@ -1,125 +1,62 @@
 const express = require('express');
-const fetch = require('node-fetch');
 const config = require('../config');
-const tokenManager = require('../services/token-manager');
+const tokens = require('../services/token-manager');
+const hhApi = require('../services/hh-api');
+const { HttpError, route } = require('../utils/http');
 
 const router = express.Router();
 
 router.get('/login', (req, res) => {
-  const authUrl = `${config.HH_OAUTH_AUTHORIZE}?response_type=code&client_id=${config.HH_CLIENT_ID}&redirect_uri=${encodeURIComponent(config.REDIRECT_URI)}`;
-  res.redirect(authUrl);
+  if (!config.HH_OAUTH_ENABLED) return res.redirect('/?error=hh_not_configured');
+  const authUrl = new URL(config.HH_OAUTH_AUTHORIZE);
+  authUrl.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: config.HH_CLIENT_ID,
+    redirect_uri: config.REDIRECT_URI,
+    state: tokens.issueState(res)
+  });
+  res.redirect(authUrl.href);
 });
 
-router.get('/callback', async (req, res) => {
-  const { code, error, error_description } = req.query;
-
-  if (error) {
-    return res.redirect(`/?error=${encodeURIComponent(error_description || error)}`);
-  }
-
-  if (!code) {
-    return res.redirect('/?error=no_code');
-  }
+router.get('/callback', route(async (req, res) => {
+  if (!config.HH_OAUTH_ENABLED) return res.redirect('/?error=hh_not_configured');
+  if (!tokens.verifyState(req, res)) return res.redirect('/?error=invalid_oauth_state');
+  const { code, error } = req.query;
+  if (error || typeof code !== 'string' || !code) return res.redirect('/?error=hh_login_denied');
 
   try {
-    const response = await fetch(config.HH_OAUTH_TOKEN, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'HH-User-Agent': config.USER_AGENT
-      },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: config.HH_CLIENT_ID,
-        client_secret: config.HH_CLIENT_SECRET,
-        code: code,
-        redirect_uri: config.REDIRECT_URI
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error('Token exchange error:', data);
-      return res.redirect(`/?error=${encodeURIComponent(data.error_description || 'token_error')}`);
+    const auth = await tokens.exchangeTokens('authorization_code', { code, redirect_uri: config.REDIRECT_URI });
+    const profile = await hhApi.getMe(auth.accessToken);
+    const employer = String(profile?.employer?.id ?? '');
+    const manager = String(profile?.manager?.id ?? profile?.id ?? '');
+    if (profile?.is_employer !== true || !/^\d+$/.test(employer) || !/^\d+$/.test(manager)) {
+      return res.redirect('/?error=hh_employer_required');
     }
-
-    const tokens = {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_in: data.expires_in,
-      expires_at: tokenManager.setExpiresAt(data.expires_in),
-      token_type: data.token_type
-    };
-
-    tokenManager.save(tokens);
-
+    tokens.createSession(req, res, `e${employer}-m${manager}`, auth);
     res.redirect('/?auth=success');
-  } catch (err) {
-    console.error('Callback error:', err);
-    res.redirect(`/?error=${encodeURIComponent(err.message)}`);
+  } catch {
+    res.redirect('/?error=hh_login_failed');
   }
-});
+}));
 
 router.get('/status', (req, res) => {
-  const tokens = tokenManager.load();
-  const isAuthenticated = tokens && tokens.access_token && tokenManager.isValid();
-  
+  const session = tokens.getSession(req);
   res.json({
-    authenticated: isAuthenticated,
-    expires_at: tokens?.expires_at || null
+    authenticated: Boolean(session),
+    expires_at: session ? new Date(session.tokens.expiresAt).toISOString() : null
   });
 });
 
-router.post('/refresh', async (req, res) => {
-  const tokens = tokenManager.load();
+router.post('/refresh', route(async (req, res) => {
+  const session = tokens.getSession(req);
+  if (!session) throw new HttpError(401, 'Authorization required', { auth_url: '/auth/login' });
+  await tokens.getAccessToken(session);
+  res.json({ success: true, expires_at: new Date(session.tokens.expiresAt).toISOString() });
+}));
 
-  if (!tokens || !tokens.refresh_token) {
-    return res.status(401).json({ error: 'No refresh token' });
-  }
-
-  try {
-    const response = await fetch(config.HH_OAUTH_TOKEN, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'HH-User-Agent': config.USER_AGENT
-      },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        client_id: config.HH_CLIENT_ID,
-        client_secret: config.HH_CLIENT_SECRET,
-        refresh_token: tokens.refresh_token
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      tokenManager.clear();
-      return res.status(401).json({ error: data.error_description || 'refresh_failed' });
-    }
-
-    const newTokens = {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_in: data.expires_in,
-      expires_at: tokenManager.setExpiresAt(data.expires_in),
-      token_type: data.token_type
-    };
-
-    tokenManager.save(newTokens);
-
-    res.json({ success: true, expires_at: newTokens.expires_at });
-  } catch (err) {
-    console.error('Refresh error:', err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.get('/logout', (req, res) => {
-  tokenManager.clear();
-  res.redirect('/?logout=success');
+router.post('/logout', (req, res) => {
+  tokens.endSession(req, res);
+  res.sendStatus(204);
 });
 
 module.exports = router;

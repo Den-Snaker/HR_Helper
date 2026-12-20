@@ -11,7 +11,7 @@
         <div class="container">
             <h1>HR Helper</h1>
             <div class="auth-info">
-                <div id="usageIndicator" class="usage-indicator" style="display: none;" title="Открыто контактов сегодня">
+                <div id="usageIndicator" class="usage-indicator" style="display: none;" title="Новых чтений полных резюме сегодня">
                     <span id="usageCount">0</span>/<span id="usageLimit">10</span>
                 </div>
                 <a href="/ai-settings.html" class="btn btn-settings" id="aiSettingsBtn" style="display: none;" title="AI настройки">🤖</a>
@@ -144,12 +144,16 @@
                             </div>
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label for="salaryFrom">Зарплата от (руб.)</label>
+                    <div class="form-group" id="vacancySalary">
+                        <label for="salaryTarget">Ориентир по зарплате</label>
+                        <input type="number" id="salaryTarget" placeholder="100000" min="0">
+                    </div>
+                    <div class="form-group" id="resumeSalaryFrom" style="display: none;">
+                        <label for="salaryFrom">Зарплата от</label>
                         <input type="number" id="salaryFrom" placeholder="50000" min="0">
                     </div>
-                    <div class="form-group">
-                        <label for="salaryTo">Зарплата до (руб.)</label>
+                    <div class="form-group" id="resumeSalaryTo" style="display: none;">
+                        <label for="salaryTo">Зарплата до</label>
                         <input type="number" id="salaryTo" placeholder="150000" min="0">
                     </div>
                     <div class="form-group">

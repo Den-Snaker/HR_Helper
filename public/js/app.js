@@ -135,7 +135,7 @@ async function loadUserInfo() {
       if (userInfo && user) {
         const name = `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Пользователь';
         const type = user.is_employer ? 'Работодатель' : 'Соискатель';
-        userInfo.innerHTML = `<span>${name} (${type})</span>`;
+        userInfo.textContent = `${name} (${type})`;
       }
     }
   } catch (error) {
@@ -197,6 +197,10 @@ function updateUsageIndicator(stats) {
   
   const remaining = stats.remainingContacts || 0;
   indicator.classList.remove('warning', 'danger');
+  if (stats.accessMode !== 'limit') {
+    limitEl.textContent = '—';
+    return;
+  }
   
   if (remaining <= 2 && remaining > 0) {
     indicator.classList.add('warning');
@@ -308,9 +312,9 @@ function populateProfessionalRoles() {
     div.dataset.name = role.name.toLowerCase();
     div.dataset.category = role.category.toLowerCase();
     div.innerHTML = `
-      <input type="checkbox" id="role_${role.id}" value="${role.id}" onchange="updateSelectedRoles()">
-      <label for="role_${role.id}">${role.name}</label>
-      ${role.category ? `<small style="color: var(--text-secondary); margin-left: 4px;">${role.category}</small>` : ''}
+      <input type="checkbox" id="role_${escapeHtml(role.id)}" value="${escapeHtml(role.id)}" onchange="updateSelectedRoles()">
+      <label for="role_${escapeHtml(role.id)}">${escapeHtml(role.name)}</label>
+      ${role.category ? `<small style="color: var(--text-secondary); margin-left: 4px;">${escapeHtml(role.category)}</small>` : ''}
     `;
     roleList.appendChild(div);
   });
@@ -369,8 +373,8 @@ function populateIndustries() {
     div.dataset.id = industry.id;
     div.dataset.name = industry.name.toLowerCase();
     div.innerHTML = `
-      <input type="checkbox" id="industry_${industry.id}" value="${industry.id}" onchange="updateSelectedIndustries()">
-      <label for="industry_${industry.id}">${industry.name}</label>
+      <input type="checkbox" id="industry_${escapeHtml(industry.id)}" value="${escapeHtml(industry.id)}" onchange="updateSelectedIndustries()">
+      <label for="industry_${escapeHtml(industry.id)}">${escapeHtml(industry.name)}</label>
     `;
     industryList.appendChild(div);
   });
@@ -690,8 +694,8 @@ function populateAreasDropdown() {
     div.dataset.id = area.id;
     div.dataset.name = area.name.toLowerCase();
     div.innerHTML = `
-      <input type="checkbox" id="area_${area.id}" value="${area.id}" onchange="updateSelectedAreas()">
-      <label for="area_${area.id}">${area.name}</label>
+      <input type="checkbox" id="area_${escapeHtml(area.id)}" value="${escapeHtml(area.id)}" onchange="updateSelectedAreas()">
+      <label for="area_${escapeHtml(area.id)}">${escapeHtml(area.name)}</label>
     `;
     areaList.appendChild(div);
   });
@@ -865,6 +869,12 @@ function setupEventListeners() {
 function setSearchType(type) {
   currentSearchType = type;
   currentPage = 0;
+  currentItems = [];
+  totalPages = 0;
+
+  document.getElementById('vacancySalary').hidden = type === 'resumes';
+  document.getElementById('resumeSalaryFrom').style.display = type === 'resumes' ? '' : 'none';
+  document.getElementById('resumeSalaryTo').style.display = type === 'resumes' ? '' : 'none';
   
   const tabVacancies = document.getElementById('tabVacancies');
   const tabResumes = document.getElementById('tabResumes');
@@ -931,19 +941,6 @@ async function doSearch() {
   
   const params = getSearchParams();
   
-  // Debug: show what's being searched
-  console.log('Search params:', params.toString());
-  console.log('Selected areas:', selectedAreas.map(a => `${a.id} (${a.name})`));
-  console.log('Selected industries:', selectedIndustries);
-  console.log('Selected experiences:', selectedExperiences);
-  
-  // Show selected areas to user
-  if (selectedAreas.length > 0) {
-    console.log('Filtering by areas:', selectedAreas.map(a => a.name).join(', '));
-  } else {
-    console.log('No area filter - searching ALL regions');
-  }
-  
   try {
     const endpoint = currentSearchType === 'vacancies' ? '/api/vacancies' : '/api/resumes';
     const response = await fetch(`${API_BASE}${endpoint}?${params.toString()}`);
@@ -989,12 +986,9 @@ function getSearchParams() {
   
   // Multiple areas support
   if (selectedAreas.length > 0) {
-    console.log('Adding areas to params:', selectedAreas);
     selectedAreas.forEach(area => {
       params.append('area', area.id);
     });
-  } else {
-    console.log('No areas selected');
   }
   
   // Multiple schedules support
@@ -1011,8 +1005,13 @@ function getSearchParams() {
     });
   }
   
-  if (salaryFrom) params.append('salary_from', salaryFrom);
-  if (salaryTo) params.append('salary_to', salaryTo);
+  if (currentSearchType === 'resumes') {
+    if (salaryFrom) params.append('salary_from', salaryFrom);
+    if (salaryTo) params.append('salary_to', salaryTo);
+  } else {
+    const salaryTarget = document.getElementById('salaryTarget')?.value;
+    if (salaryTarget) params.append('salary', salaryTarget);
+  }
   if (currency) params.append('currency', currency);
   params.append('page', currentPage);
   params.append('per_page', perPage);
@@ -1020,7 +1019,7 @@ function getSearchParams() {
   // Параметры только для вакансий
   if (currentSearchType === 'vacancies') {
     const notFromAgency = document.getElementById('notFromAgency')?.checked;
-    if (notFromAgency) params.append('label', 'not_from_recruitment_agency');
+    if (notFromAgency) params.append('label', 'not_from_agency');
   }
   
   if (currentSearchType === 'resumes') {
@@ -1040,20 +1039,12 @@ function getSearchParams() {
       });
     }
     if (selectedIndustries.length > 0) {
-      console.log('Adding employer_industry params:', selectedIndustries);
       selectedIndustries.forEach(industry => {
         params.append('employer_industry', industry.id);
       });
-    } else {
-      console.log('No industries selected');
     }
     if (orderBy) params.append('order_by', orderBy);
-    console.log('Search params for resumes:', params.toString());
-    console.log('Selected industries:', selectedIndustries);
-    console.log('Selected experiences:', selectedExperiences);
   }
-  
-  console.log('Final search URL params:', params.toString());
   
   return params;
 }
@@ -1070,17 +1061,17 @@ function renderResults(data) {
   // Build filter info
   let filterInfo = '';
   if (selectedAreas.length > 0) {
-    filterInfo += `<span class="filter-tag">Регионы: ${selectedAreas.map(a => a.name).join(', ')}</span>`;
+    filterInfo += `<span class="filter-tag">Регионы: ${selectedAreas.map(a => escapeHtml(a.name)).join(', ')}</span>`;
   }
   if (selectedSchedules.length > 0) {
-    filterInfo += `<span class="filter-tag">График: ${selectedSchedules.map(s => s.name).join(', ')}</span>`;
+    filterInfo += `<span class="filter-tag">График: ${selectedSchedules.map(s => escapeHtml(s.name)).join(', ')}</span>`;
   }
   if (selectedIndustries.length > 0) {
-    filterInfo += `<span class="filter-tag">Отрасль: ${selectedIndustries.map(i => i.name).join(', ')}</span>`;
+    filterInfo += `<span class="filter-tag">Отрасль: ${selectedIndustries.map(i => escapeHtml(i.name)).join(', ')}</span>`;
   }
   
   let html = `<div class="form-card results-header">
-    <span class="results-count">Найдено: <strong>${data.found?.toLocaleString?.() || data.items.length}</strong> ${currentSearchType === 'vacancies' ? 'вакансий' : 'резюме'}</span>
+    <span class="results-count">Найдено: <strong>${escapeHtml(data.found?.toLocaleString?.() || data.items.length)}</strong> ${currentSearchType === 'vacancies' ? 'вакансий' : 'резюме'}</span>
     ${filterInfo ? `<div class="active-filters">${filterInfo}</div>` : ''}
   </div>`;
   
@@ -1095,12 +1086,37 @@ function renderResults(data) {
   }
   
   resultsDiv.innerHTML = html;
+  resultsDiv.querySelectorAll('[data-resume-id]').forEach(link => {
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      openResume(link.dataset.resumeId, safeHhUrl(link.href));
+    });
+  });
+}
+
+function formatResultSalary(salary) {
+  if (!salary) return 'Зарплата не указана';
+  const amount = salary.amount ?? salary.from ?? salary.to;
+  if (amount == null) return 'Зарплата не указана';
+  const range = salary.amount == null && salary.from != null && salary.to != null
+    ? `${amount}–${salary.to}` : amount;
+  return `${range} ${salary.currency || 'RUR'}`;
+}
+
+function safeHhUrl(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname;
+    const hhHost = ['hh.ru', 'hh.kz', 'hh.uz', 'hh1.az', 'rabota.by', 'headhunter.ge', 'headhunter.kg']
+      .some(domain => host === domain || host.endsWith('.' + domain));
+    return url.protocol === 'https:' && hhHost && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
 }
 
 function renderVacancyCard(vacancy) {
-  const salary = vacancy.salary 
-    ? `${vacancy.salary.from ? vacancy.salary.from + ' ' : ''}${vacancy.salary.to ? '-' + vacancy.salary.to : ''} ${vacancy.salary.currency || 'RUB'}`.trim()
-    : 'Зарплата не указана';
+  const salary = formatResultSalary(vacancy.salary_range ?? vacancy.salary);
   
   const tags = [];
   if (vacancy.schedule) tags.push(vacancy.schedule.name);
@@ -1110,23 +1126,21 @@ function renderVacancyCard(vacancy) {
   return `
     <div class="item-card">
       <div class="item-title">
-        <a href="${vacancy.alternate_url}" target="_blank" rel="noopener">${vacancy.name}</a>
+        <a href="${escapeHtml(safeHhUrl(vacancy.alternate_url) || '#')}" target="_blank" rel="noopener">${escapeHtml(vacancy.name)}</a>
       </div>
       <div class="item-meta">
-        ${vacancy.employer?.name || ''} ${vacancy.area ? '• ' + vacancy.area.name : ''}
+        ${escapeHtml(vacancy.employer?.name)} ${vacancy.area ? '• ' + escapeHtml(vacancy.area.name) : ''}
       </div>
       <div class="item-meta" style="margin-top: 8px;">
-        <span class="tag tag-salary">${salary}</span>
+        <span class="tag tag-salary">${escapeHtml(salary)}</span>
       </div>
-      ${tags.length ? `<div class="item-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>` : ''}
+      ${tags.length ? `<div class="item-tags">${tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
     </div>
   `;
 }
 
 function renderResumeCard(resume) {
-  const salary = resume.salary 
-    ? `${resume.salary.from || ''}${resume.salary.to ? '-' + resume.salary.to : ''} ${resume.salary.currency || 'RUB'}`.trim()
-    : 'Зарплата не указана';
+  const salary = formatResultSalary(resume.salary);
   
   const age = resume.age ? `${resume.age} лет` : '';
   const name = `${resume.first_name || ''} ${resume.last_name || ''}`.trim() || 'Без имени';
@@ -1139,15 +1153,15 @@ function renderResumeCard(resume) {
   return `
     <div class="item-card">
       <div class="item-title">
-        <a href="${resume.alternate_url}" target="_blank" rel="noopener" onclick="event.preventDefault(); openResume('${resume.id}', '${resume.alternate_url}')">${resume.title || 'Без должности'}</a>
+        <a href="${escapeHtml(safeHhUrl(resume.alternate_url) || '#')}" target="_blank" rel="noopener" data-resume-id="${escapeHtml(resume.id)}">${escapeHtml(resume.title || 'Без должности')}</a>
       </div>
       <div class="item-meta">
-        ${name} ${age ? '• ' + age : ''} ${resume.area ? '• ' + resume.area.name : ''}
+        ${escapeHtml(name)} ${age ? '• ' + escapeHtml(age) : ''} ${resume.area ? '• ' + escapeHtml(resume.area.name) : ''}
       </div>
       <div class="item-meta" style="margin-top: 8px;">
-        <span class="tag tag-salary">${salary}</span>
+        <span class="tag tag-salary">${escapeHtml(salary)}</span>
       </div>
-      ${tags.length ? `<div class="item-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>` : ''}
+      ${tags.length ? `<div class="item-tags">${tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
     </div>
   `;
 }
@@ -1243,14 +1257,7 @@ async function exportTop5Resumes() {
     
     const resumeIds = top5.map(r => r.id);
     
-    const response = await fetch(`${API_BASE}/api/export-top5`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      credentials: 'include',
-      body: JSON.stringify({ resumeIds })
-    });
+    const response = await fetchWithResumeAccess(`${API_BASE}/api/export-top5`, { resumeIds });
     
     if (!response.ok) {
       const error = await response.json();
@@ -1267,7 +1274,9 @@ async function exportTop5Resumes() {
     window.URL.revokeObjectURL(url);
     a.remove();
     
-    showSuccess(`Экспортировано ${top5.length} резюме`);
+    const exported = Number(response.headers.get('X-HR-Exported-Count'));
+    showSuccess(`Экспортировано резюме: ${exported} из ${top5.length}`);
+    loadUsageStats();
     
   } catch (error) {
     showErrors([error.message]);
@@ -1279,33 +1288,40 @@ async function exportTop5Resumes() {
 function showErrors(errors) {
   const errorDiv = document.getElementById('errors');
   if (!errorDiv) return;
-  
-  errorDiv.innerHTML = errors.map(e => `<div class="error-message">${e}</div>`).join('');
+  errorDiv.replaceChildren(...errors.map(message => {
+    const row = document.createElement('div');
+    row.className = 'error-message';
+    row.textContent = message;
+    return row;
+  }));
 }
 
 function handleUrlParams() {
   const params = new URLSearchParams(window.location.search);
-  
-  if (params.get('auth') === 'success') {
-    showSuccess('Авторизация прошла успешно!');
-    setTimeout(checkAuthStatus, 500);
+  const authErrors = {
+    hh_not_configured: 'OAuth HH.ru не настроен: проверьте настройки сервера.',
+    invalid_oauth_state: 'Время входа истекло или вход был начат в другом браузере. Попробуйте снова.',
+    hh_login_denied: 'Вход через HH.ru отменён.',
+    hh_employer_required: 'Для работы с резюме войдите в аккаунт работодателя HH.ru.',
+    hh_login_failed: 'Не удалось завершить вход через HH.ru.'
+  };
+
+  if (params.get('auth') === 'success') showSuccess('Вход выполнен');
+  if (params.has('error')) {
+    const code = params.get('error');
+    showErrors([Object.hasOwn(authErrors, code) ? authErrors[code] : 'Не удалось завершить вход.']);
   }
-  
-  if (params.get('error')) {
-    showErrors([decodeURIComponent(params.get('error'))]);
-  }
-  
-  if (params.get('logout') === 'success') {
-    showSuccess('Вы вышли из системы');
-  }
-  
+  if (params.get('logout') === 'success') showSuccess('Вы вышли из системы');
   window.history.replaceState({}, document.title, window.location.pathname);
 }
 
 function showSuccess(message) {
   const msgDiv = document.getElementById('messages') || document.createElement('div');
   msgDiv.id = 'messages';
-  msgDiv.innerHTML = `<div class="success-message">${message}</div>`;
+  const row = document.createElement('div');
+  row.className = 'success-message';
+  row.textContent = message;
+  msgDiv.replaceChildren(row);
   
   if (!document.getElementById('messages')) {
     document.querySelector('.container')?.prepend(msgDiv);
@@ -1318,8 +1334,31 @@ function login() {
   window.location.href = `${API_BASE}/auth/login`;
 }
 
-function logout() {
-  window.location.href = `${API_BASE}/auth/logout`;
+async function logout() {
+  try {
+    const response = await fetch(`${API_BASE}/auth/logout`, { method: 'POST' });
+    if (!response.ok) throw new Error('Logout failed');
+    window.location.href = '/?logout=success';
+  } catch {
+    showErrors(['Не удалось выйти из системы. Попробуйте снова.']);
+  }
+}
+
+async function fetchWithResumeAccess(url, body = {}) {
+  const send = confirmed => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, confirmed })
+  });
+  const response = await send(false);
+  if (response.status === 403) {
+    const problem = await response.clone().json().catch(() => null);
+    if (problem?.reason === 'confirmation-required' &&
+        window.confirm('Чтение полных резюме может расходовать доступ HH.ru по вашему тарифу. Продолжить?')) {
+      return send(true);
+    }
+  }
+  return response;
 }
 
 let currentResumeId = null;
@@ -1327,17 +1366,17 @@ let currentResumeUrl = null;
 
 async function openResume(resumeId, resumeUrl) {
   currentResumeId = resumeId;
-  currentResumeUrl = resumeUrl;
+  currentResumeUrl = safeHhUrl(resumeUrl);
   
   try {
-    const response = await fetch(`${API_BASE}/api/resumes/${resumeId}`);
+    const response = await fetchWithResumeAccess(`${API_BASE}/api/resumes/${encodeURIComponent(resumeId)}`);
     const data = await response.json();
     
     if (!response.ok) {
       if (data.reason === 'limit-exceeded') {
         showLimitExceededModal(data);
       } else if (data.reason === 'search-only') {
-        window.open(resumeUrl || `https://hh.ru/resume/${resumeId}`, '_blank');
+        window.open(safeHhUrl(resumeUrl) || data.redirectUrl, '_blank', 'noopener');
       } else {
         showErrors([data.message || data.error || 'Ошибка открытия резюме']);
       }
@@ -1348,7 +1387,7 @@ async function openResume(resumeId, resumeUrl) {
       console.log('Resume loaded from cache');
     }
     
-    if (data._limitWarning !== null && data._limitWarning <= 3) {
+    if (Number.isInteger(data._limitWarning)) {
       showLimitWarning(data._limitWarning);
     }
     
@@ -1367,46 +1406,44 @@ async function openResume(resumeId, resumeUrl) {
 function showResumeModal(resume) {
   const modal = createModal('resumeModal');
   
-  const salary = resume.salary 
-    ? `${resume.salary.from || ''}${resume.salary.to ? '-' + resume.salary.to : ''} ${resume.salary.currency || 'RUB'}`.trim()
-    : 'Не указана';
-  
+  const salary = formatResultSalary(resume.salary);
   const age = resume.age ? `${resume.age} лет` : '';
   const name = `${resume.first_name || ''} ${resume.last_name || ''}`.trim() || 'Без имени';
   const totalExperience = resume.total_experience?.months ? `${Math.floor(resume.total_experience.months / 12)} г. ${resume.total_experience.months % 12} мес.` : 'Нет опыта';
-  
-  let contactsHtml = '';
-  if (resume.phone || resume.email) {
-    contactsHtml = `
-      <div style="margin-top: 16px; padding: 12px; background: var(--bg-tertiary); border-radius: 8px;">
-        <strong>Контакты:</strong><br>
-        ${resume.phone ? `📞 ${resume.phone[0]?.formatted || resume.phone[0]?.value || '—'}<br>` : ''}
-        ${resume.email ? `✉️ ${resume.email}` : ''}
-        ${resume._cached ? '<br><small style="color: var(--text-secondary)">✓ Из кэша (бесплатно)</small>' : ''}
-      </div>
-    `;
-  }
-  
+
+  const contacts = Array.isArray(resume.contact) ? resume.contact : [];
+  const contactLines = contacts.map(item => {
+    const value = typeof item?.value === 'string'
+      ? item.value : item?.value?.formatted || item?.value?.value;
+    return value ? `<div>${escapeHtml(item?.type?.name || 'Контакт')}: ${escapeHtml(value)}</div>` : '';
+  }).filter(Boolean);
+  const contactsHtml = contactLines.length ? `
+    <div style="margin-top: 16px; padding: 12px; background: var(--bg-tertiary); border-radius: 8px;">
+      <strong>Контакты, доступные от HH.ru:</strong>
+      ${contactLines.join('')}
+    </div>` : '';
+  const hhUrl = safeHhUrl(resume.alternate_url);
+
   modal.innerHTML = `
     <div class="modal">
       <div class="modal-title">
-        ${resume._cached ? '💾 ' : ''}${resume.title || 'Резюме'}
+        ${resume._cached ? '💾 ' : ''}${escapeHtml(resume.title || 'Резюме')}
       </div>
       <div class="modal-text">
-        <div><strong>${name}</strong> ${age ? `• ${age}` : ''}</div>
+        <div><strong>${escapeHtml(name)}</strong> ${age ? `• ${escapeHtml(age)}` : ''}</div>
         <div style="margin-top: 8px;">
-          ${resume.area?.name || 'Регион не указан'} • Опыт: ${totalExperience}
+          ${escapeHtml(resume.area?.name || 'Регион не указан')} • Опыт: ${totalExperience}
         </div>
         <div style="margin-top: 8px;">
-          <span class="tag tag-salary">${salary}</span>
+          <span class="tag tag-salary">${escapeHtml(salary)}</span>
         </div>
-        ${resume.schedule ? `<div style="margin-top: 8px;"><span class="tag">${resume.schedule.name}</span></div>` : ''}
+        ${resume.schedule ? `<div style="margin-top: 8px;"><span class="tag">${escapeHtml(resume.schedule.name)}</span></div>` : ''}
         ${contactsHtml}
-        ${resume._limitWarning !== null && resume._limitWarning <= 3 ? `<div style="margin-top: 8px; color: #e65100;">⚠️ Осталось открытий: ${resume._limitWarning}</div>` : ''}
+        ${Number.isInteger(resume._limitWarning) ? `<div style="margin-top: 8px; color: #e65100;">⚠️ Осталось открытий: ${resume._limitWarning}</div>` : ''}
       </div>
       <div class="modal-actions">
         <button class="modal-btn modal-btn-cancel" onclick="closeModal()">Закрыть</button>
-        <a href="${resume.alternate_url}" target="_blank" class="modal-btn modal-btn-confirm" style="text-decoration: none;">Открыть на HH.ru</a>
+        ${hhUrl ? `<a href="${escapeHtml(hhUrl)}" target="_blank" rel="noopener" class="modal-btn modal-btn-confirm" style="text-decoration: none;">Открыть на HH.ru</a>` : ''}
       </div>
     </div>
   `;
@@ -1422,13 +1459,13 @@ function showLimitExceededModal(data) {
     <div class="modal">
       <div class="modal-title">⚠️ Лимит исчерпан</div>
       <div class="modal-text">
-        <p>Вы использовали ${data.used} из ${data.limit} открытий контактов за сегодня.</p>
-        <p>Лимит сбросится в 00:00 по московскому времени.</p>
+        <p>Вы использовали ${data.used} из ${data.limit} новых чтений полных резюме за сегодня.</p>
+        <p>Лимит сбросится в 00:00 UTC.</p>
         <p style="margin-top: 16px;">
           Вы можете:
           <ul>
             <li>Перейти в <a href="/settings.html">настройки</a> и изменить лимит</li>
-            <li>Открыть резюме на HH.ru (контакты не будут доступны)</li>
+            <li>Открыть резюме на HH.ru (доступность определяет HH.ru)</li>
             <li>Дождаться сброса лимита завтра</li>
           </ul>
         </p>
@@ -1448,7 +1485,7 @@ function showLimitExceededModal(data) {
 function showLimitWarning(remaining) {
   const msgDiv = document.getElementById('messages');
   if (msgDiv) {
-    msgDiv.innerHTML = `<div class="warning-box" id="limitWarning">⚠️ Осталось ${remaining} открытий контактов. <a href="/settings.html">Изменить лимит</a></div>`;
+    msgDiv.innerHTML = `<div class="warning-box" id="limitWarning">⚠️ Осталось новых чтений резюме: ${remaining}. <a href="/settings.html">Изменить лимит</a></div>`;
     setTimeout(() => {
       const warning = document.getElementById('limitWarning');
       if (warning) warning.remove();
@@ -1456,60 +1493,9 @@ function showLimitWarning(remaining) {
   }
 }
 
-function showConfirmationModal(callback) {
-  const modal = createModal('confirmModal');
-  
-  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-  const warningClass = isDark ? 'modal-warning dark' : 'modal-warning';
-  
-  modal.innerHTML = `
-    <div class="modal">
-      <div class="modal-title">⚠️ Подтверждение</div>
-      <div class="modal-text">
-        <div class="${warningClass}">
-          Открытие контактов резюме может быть платным в зависимости от вашего тарифа на HH.ru.
-        </div>
-        <p>Продолжить и открыть контакты?</p>
-      </div>
-      <div class="modal-actions">
-        <button class="modal-btn modal-btn-cancel" onclick="closeModal()">Отмена</button>
-        <button class="modal-btn modal-btn-confirm" onclick="confirmOpenResume()">Открыть контакты</button>
-      </div>
-    </div>
-  `;
-  
-  modal.innerHTML = `
-    <div class="modal">
-      <div class="modal-title">⚠️ Подтверждение</div>
-      <div class="modal-text">
-        <div class="${warningClass}">
-          Открытие контактов резюме может быть платным в зависимости от вашего тарифа на HH.ru.
-        </div>
-        <p>Продолжить и открыть контакты?</p>
-      </div>
-      <div class="modal-actions">
-        <button class="modal-btn modal-btn-cancel" onclick="closeModal()">Отмена</button>
-        <button class="modal-btn modal-btn-confirm" onclick="confirmOpenResume()">Открыть контакты</button>
-      </div>
-    </div>
-  `;
-  
-  window.confirmCallback = callback;
-  document.body.appendChild(modal);
-  setTimeout(() => modal.classList.add('open'), 10);
-}
-
-function confirmOpenResume() {
-  closeModal();
-  if (window.confirmCallback) {
-    window.confirmCallback();
-    window.confirmCallback = null;
-  }
-}
-
 function openOnHh() {
   if (currentResumeUrl) {
-    window.open(currentResumeUrl, '_blank');
+    window.open(currentResumeUrl, '_blank', 'noopener');
   }
   closeModal();
 }
@@ -1557,9 +1543,9 @@ async function startAIAnalysis() {
     const settingsRes = await fetch(`${API_BASE}/api/ai/settings`);
     const aiSettings = await settingsRes.json();
     
-    if (!aiSettings.enabled || !aiSettings.apiKey) {
+    if (!aiSettings.enabled || !aiSettings.hasApiKey || !aiSettings.model) {
       statusEl.textContent = '';
-      showErrors(['AI анализ не настроен. Перейдите в <a href="/ai-settings.html" style="color: var(--accent);">настройки AI</a> для конфигурации.']);
+      showErrors(['AI анализ не настроен. Проверьте ключ и модель в настройках AI.']);
       btn.disabled = false;
       return;
     }
@@ -1569,11 +1555,8 @@ async function startAIAnalysis() {
     
     statusEl.textContent = `Анализ ${Math.min(resumeIds.length, maxResumes)} резюме...`;
     
-    const response = await fetch(`${API_BASE}/api/ai/analyze-resumes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resumeIds })
-    });
+    const response = await fetchWithResumeAccess(`${API_BASE}/api/ai/analyze-resumes`, { resumeIds });
+    loadUsageStats();
     
     if (!response.ok) {
       const error = await response.json();
@@ -1583,7 +1566,8 @@ async function startAIAnalysis() {
     const data = await response.json();
     aiAnalysisResults = data.results;
     
-    statusEl.textContent = `Проанализировано ${data.analyzed} из ${data.total} резюме`;
+    statusEl.textContent = `Проанализировано ${data.analyzed} из ${data.total} резюме`
+      + (data.failed ? `; ошибок: ${data.failed}` : '');
     
     renderAIResults(data.results);
     
@@ -1614,16 +1598,16 @@ function renderAIResults(results) {
         <div style="display: flex; align-items: flex-start;">
           <div class="ai-score ${scoreClass}">${score}</div>
           <div class="ai-details">
-            <div style="font-weight: 600; font-size: 16px;">${result.resume?.title || 'Без названия'}</div>
+            <div style="font-weight: 600; font-size: 16px;">${escapeHtml(result.resume?.title || 'Без названия')}</div>
             <div style="color: var(--text-secondary); margin-top: 4px;">
-              ${result.resume?.name || 'Имя не указано'} ${result.resume?.age ? `, ${result.resume.age} лет` : ''}
-              ${result.resume?.area ? ` • ${result.resume.area}` : ''}
+              ${escapeHtml(result.resume?.name || 'Имя не указано')} ${result.resume?.age ? `, ${escapeHtml(result.resume.age)} лет` : ''}
+              ${result.resume?.area ? ` • ${escapeHtml(result.resume.area)}` : ''}
             </div>
             <div style="margin-top: 8px;">
               <span class="tag">Опыт: ${result.analysis.experience_score}/10</span>
               <span class="tag">Навыки: ${result.analysis.skills_score}/10</span>
             </div>
-            ${result.analysis.recommendation ? `<div style="margin-top: 8px; font-style: italic; color: var(--text-secondary);">"${result.analysis.recommendation}"</div>` : ''}
+            ${result.analysis.recommendation ? `<div style="margin-top: 8px; font-style: italic; color: var(--text-secondary);">"${escapeHtml(result.analysis.recommendation)}"</div>` : ''}
           </div>
         </div>
       </div>
@@ -1673,7 +1657,7 @@ async function loadTemplates() {
     const templates = await response.json();
     renderTemplatesList(templates);
   } catch (error) {
-    listEl.innerHTML = `<p style="color: var(--error-text);">Ошибка загрузки шаблонов: ${error.message}</p>`;
+    listEl.innerHTML = `<p style="color: var(--error-text);">Ошибка загрузки шаблонов: ${escapeHtml(error.message)}</p>`;
   }
 }
 
@@ -1687,23 +1671,33 @@ function renderTemplatesList(templates) {
   
   listEl.innerHTML = templates.map(t => `
     <div class="template-item">
-      <div class="template-info" onclick="loadTemplate('${t.id}')">
+      <div class="template-info" data-action="load">
         <div class="template-name">${escapeHtml(t.name)}</div>
         <div class="template-date">Сохранён: ${new Date(t.createdAt).toLocaleString('ru-RU')}</div>
       </div>
       <div class="template-actions">
-        <button class="btn btn-load" onclick="loadTemplate('${t.id}')" title="Загрузить">Загрузить</button>
-        <button class="btn btn-rename" onclick="openRenameTemplate('${t.id}', '${escapeHtml(t.name)}')" title="Переименовать">✏️</button>
-        <button class="btn btn-delete" onclick="deleteTemplate('${t.id}')" title="Удалить">🗑️</button>
+        <button class="btn btn-load" data-action="load" title="Загрузить">Загрузить</button>
+        <button class="btn btn-rename" data-action="rename" title="Переименовать">✏️</button>
+        <button class="btn btn-delete" data-action="delete" title="Удалить">🗑️</button>
       </div>
     </div>
   `).join('');
+  Array.from(listEl.children).forEach((item, index) => {
+    const template = templates[index];
+    item.querySelectorAll('[data-action]').forEach(element => {
+      element.addEventListener('click', () => {
+        if (element.dataset.action === 'load') loadTemplate(template.id);
+        else if (element.dataset.action === 'rename') openRenameTemplate(template.id, template.name);
+        else if (element.dataset.action === 'delete') deleteTemplate(template.id);
+      });
+    });
+  });
 }
 
 function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+  return String(text ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
 }
 
 async function saveTemplate() {
@@ -1751,6 +1745,7 @@ function collectAllSearchParams() {
     selectedIndustries: selectedIndustries.map(i => ({ id: i.id, name: i.name })),
     
     // Salary
+    salaryTarget: document.getElementById('salaryTarget')?.value || '',
     salaryFrom: document.getElementById('salaryFrom')?.value || '',
     salaryTo: document.getElementById('salaryTo')?.value || '',
     currency: document.getElementById('currency')?.value || 'RUR',
@@ -1804,6 +1799,7 @@ function applyTemplate(params) {
   }
   
   // Salary
+  document.getElementById('salaryTarget').value = params.salaryTarget ?? (params.salaryFrom || params.salaryTo || '');
   if (params.salaryFrom) document.getElementById('salaryFrom').value = params.salaryFrom;
   if (params.salaryTo) document.getElementById('salaryTo').value = params.salaryTo;
   if (params.currency) document.getElementById('currency').value = params.currency;
@@ -1944,4 +1940,6 @@ async function deleteTemplate(templateId) {
   }
 }
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', () => {
+  if (document.getElementById('searchForm')) init();
+});
