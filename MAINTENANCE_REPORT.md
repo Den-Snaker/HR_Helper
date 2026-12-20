@@ -1,6 +1,6 @@
 # HR Helper — отчёт об обслуживании
 
-Рабочая ветка: `archi/maintenance-2026-12-20`, исходный коммит `2ed2d439e81f37cf34dbfc4f6be7e56cdebd0105`. Изменения оставлены в этой рабочей копии без коммита, публикации или деплоя.
+Рабочая ветка: `archi/maintenance-2026-12-20`, исходный коммит `2ed2d439e81f37cf34dbfc4f6be7e56cdebd0105`. Первый исполнительский проход завершён в изолированной рабочей копии. Впоследствии изменения фиксируются отдельными коммитами для PR; основная ветка и production не изменялись.
 
 ## Подтверждённые дефекты и изменения
 
@@ -40,3 +40,7 @@ Node.js **24.22.2**, npm **11.19.1**. Итоговый прогон выполн
 - [DeepSeek API](https://api-docs.deepseek.com/) и [формат переключения thinking](https://api-docs.deepseek.com/guides/thinking_mode/); [OpenRouter Chat Completions](https://learn.openrouter.ai/courses/first-request/make-a-request), [Z.AI General API](https://docs.z.ai/api-reference/introduction), [Ollama Cloud и совместимый API](https://docs.ollama.com/quickstart).
 - [Node.js LTS/EOL](https://nodejs.org/en/about/previous-releases), [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/), [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/), [write-excel-file](https://github.com/catamphetamine/write-excel-file).
 - [GitHub Actions — минимальные разрешения и секреты](https://docs.github.com/en/actions/reference/security/secure-use), [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1), [setup-node v7.1.0](https://github.com/actions/setup-node/releases/tag/v7.1.0).
+
+## Повторная локальная проверка координатором
+
+На итоговом коде повторно прошли `npm run check` (21 файл), `npm test` (16/16) и production `npm audit` (0). Это не приёмка реального HH/AI. Независимое ревью ограничено наиболее рискованными изменёнными границами; полный security-аудит репозитория не заявляется.
